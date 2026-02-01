@@ -1,54 +1,49 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const User = require('./models/User');
 require('dotenv').config();
 
-const User = require('./models/User');
-
-async function createAdmin() {
+const createAdmin = async () => {
   try {
     // Connect to MongoDB
-    await mongoose.connect(process.env.MONGODB_URI);
-    console.log('✅ Connected to MongoDB');
-
-    // Check if admin already exists
-    const existingAdmin = await User.findOne({ email: 'admin@gamebattle.com' });
+    await mongoose.connect(process.env.MONGO_URI, {
+      useNewUrlParser: true,
+      useUnifiedTopology: true
+    });
     
-    if (existingAdmin) {
-      console.log('⚠️  Admin user already exists');
-      console.log('Username:', existingAdmin.username);
-      console.log('Email:', existingAdmin.email);
-      console.log('Role:', existingAdmin.role);
+    console.log('MongoDB Connected...');
+    
+    // Check if admin already exists
+    const adminExists = await User.findOne({ email: 'admin@gaming.com' });
+    
+    if (adminExists) {
+      console.log('Admin user already exists');
       process.exit(0);
     }
-
-    // Hash password
+    
+    // Create admin user
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash('admin123', salt);
-
-    // Create admin user
-    const adminUser = new User({
-      username: 'admin',
-      email: 'admin@gamebattle.com',
-      mobile: '9999999999',
+    
+    const admin = new User({
+      name: 'Admin User',
+      email: 'admin@gaming.com',
       password: hashedPassword,
-      role: 'admin',
-      walletBalance: 10000  // Give admin some wallet balance for testing
+      isAdmin: true,
+      walletBalance: 10000
     });
-
-    await adminUser.save();
+    
+    await admin.save();
     
     console.log('✅ Admin user created successfully!');
-    console.log('Username: admin');
-    console.log('Email: admin@gamebattle.com');
+    console.log('Email: admin@gaming.com');
     console.log('Password: admin123');
-    console.log('Role: admin');
-    console.log('Wallet Balance: ₹10,000');
-
+    
     process.exit(0);
-  } catch (error) {
-    console.error('❌ Error creating admin:', error.message);
+  } catch (err) {
+    console.error('Error creating admin:', err.message);
     process.exit(1);
   }
-}
+};
 
 createAdmin();

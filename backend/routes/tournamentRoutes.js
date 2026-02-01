@@ -1,38 +1,40 @@
 const express = require('express');
 const router = express.Router();
+const { protect, admin } = require('../middleware/auth');
 const Tournament = require('../models/Tournament');
-const { auth, adminAuth } = require('../middleware/auth');
-
-// @route   GET /api/tournaments/test
-// @desc    Test tournament routes
-// @access  Public
-router.get('/test', (req, res) => {
-  res.json({ message: 'Tournament routes are working!' });
-});
+const Registration = require('../models/Registration');
 
 // @route   GET /api/tournaments
-// @desc    Get all tournaments (with filters)
+// @desc    Get all tournaments
 // @access  Public
 router.get('/', async (req, res) => {
   try {
-    const { type, status, game } = req.query;
-    
-    let filter = {};
-    if (type) filter.type = type;
-    if (status) filter.status = status;
-    if (game) filter.game = new RegExp(game, 'i');
-    
-    const tournaments = await Tournament.find(filter)
-      .populate('createdBy', 'username email')
-      .sort({ tournamentStart: 1 });
+    const { status, gameType } = req.query;
+    let query = {};
+
+    // Filter by status if provided
+    if (status) {
+      query.status = status;
+    }
+
+    // Filter by game type if provided
+    if (gameType) {
+      query.gameType = gameType;
+    }
+
+    const tournaments = await Tournament.find(query).sort({ createdAt: -1 });
     
     res.json({
       success: true,
       count: tournaments.length,
-      tournaments: tournaments
+      tournaments
     });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error' 
+    });
   }
 });
 
@@ -41,84 +43,164 @@ router.get('/', async (req, res) => {
 // @access  Public
 router.get('/:id', async (req, res) => {
   try {
-    const tournament = await Tournament.findById(req.params.id)
-      .populate('createdBy', 'username email');
+    const tournament = await Tournament.findById(req.params.id);
     
     if (!tournament) {
-      return res.status(404).json({ error: 'Tournament not found' });
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Tournament not found' 
+      });
     }
     
     res.json({
       success: true,
-      tournament: tournament
+      tournament
     });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } catch (err) {
+    console.error(err.message);
+    
+    if (err.kind === 'ObjectId') {
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Tournament not found' 
+      });
+    }
+    
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error' 
+    });
   }
 });
 
-// @route   POST /api/tournaments
-// @desc    Create new tournament (Admin only)
-// @access  Private/Admin
-router.post('/', adminAuth, async (req, res) => {
+// @route   POST /api/tournaments/:id/register
+// @desc    Register for a tournament
+// @access  Private
+router.post('/:id/register', protect, async (req, res) => {
   try {
-    const {
-      title, description, game, type, teamSize,
-      entryFee, prizePool, maxParticipants,
-      registrationStart, registrationEnd, tournamentStart
-    } = req.body;
+    const tournament = await Tournament.findById(req.params.id);
     
-    // Calculate prize distribution if not provided
-    const prizeDistribution = req.body.prizeDistribution || [
-      { position: 1, prize: prizePool * 0.5, percentage: 50 },
-      { position: 2, prize: prizePool * 0.3, percentage: 30 },
-      { position: 3, prize: prizePool * 0.2, percentage: 20 }
-    ];
+    if (!tournament) {
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Tournament not found' 
+      });
+    }
     
-    const tournament = new Tournament({
-      title,
-      description,
-      game,
-      type,
-      teamSize: teamSize || (type === 'individual' ? 1 : type === 'duo' ? 2 : 4),
-      entryFee,
-      prizePool,
-      prizeDistribution,
-      maxParticipants,
-      registrationStart: new Date(registrationStart),
-      registrationEnd: new Date(registrationEnd),
-      tournamentStart: new Date(tournamentStart),
-      createdBy: req.userId,
-      status: 'upcoming'
+    // Check if tournament is active
+    if (tournament.status !== 'active') {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Tournament is not active for registration' 
+      });
+    }
+    
+    // Check if max participants reached
+    const registrationCount = await Registration.countDocuments({ 
+      tournament: req.params.id 
     });
     
-    await tournament.save();
+    if (registrationCount >= tournament.maxParticipants) {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Tournament is full' 
+      });
+    }
+    
+    // Check if user already registered
+    const existingRegistration = await Registration.findOne({
+      user: req.user.id,
+      tournament: req.params.id
+    });
+    
+    if (existingRegistration) {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Already registered for this tournament' 
+      });
+    }
+    
+    // Create registration
+    const registration = new Registration({
+      user: req.user.id,
+      tournament: req.params.id,
+      paymentStatus: 'pending' // This would be updated after payment processing
+    });
+    
+    await registration.save();
     
     res.status(201).json({
       success: true,
-      message: 'Tournament created successfully!',
-      tournament: tournament
+      message: 'Successfully registered for tournament',
+      registration
     });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } catch (err) {
+    console.error(err.message);
+    
+    if (err.kind === 'ObjectId') {
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Tournament not found' 
+      });
+    }
+    
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error' 
+    });
   }
 });
 
-// @route   GET /api/tournaments/types/count
-// @desc    Get count of tournaments by type
-// @access  Public
-router.get('/types/count', async (req, res) => {
+// @route   DELETE /api/tournaments/:id/unregister
+// @desc    Unregister from a tournament
+// @access  Private
+router.delete('/:id/unregister', protect, async (req, res) => {
   try {
-    const counts = await Tournament.aggregate([
-      { $group: { _id: '$type', count: { $sum: 1 } } }
-    ]);
+    const registration = await Registration.findOneAndDelete({
+      user: req.user.id,
+      tournament: req.params.id
+    });
+    
+    if (!registration) {
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Registration not found' 
+      });
+    }
     
     res.json({
       success: true,
-      counts: counts
+      message: 'Successfully unregistered from tournament'
     });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error' 
+    });
+  }
+});
+
+// @route   GET /api/tournaments/:id/participants
+// @desc    Get tournament participants
+// @access  Public
+router.get('/:id/participants', async (req, res) => {
+  try {
+    const participants = await Registration.find({ tournament: req.params.id })
+      .populate('user', 'name email')
+      .select('user paymentStatus registeredAt');
+    
+    res.json({
+      success: true,
+      count: participants.length,
+      participants
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ 
+      success: false, 
+      message: 'Server error' 
+    });
   }
 });
 

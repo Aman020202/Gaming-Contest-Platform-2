@@ -1,52 +1,68 @@
 const jwt = require('jsonwebtoken');
+const User = require('../models/User');
 
-const auth = async (req, res, next) => {
+// Protect routes - verify JWT token
+exports.protect = async (req, res, next) => {
+  let token;
+
+  // Check for token in headers
+  if (
+    req.headers.authorization &&
+    req.headers.authorization.startsWith('Bearer')
+  ) {
+    token = req.headers.authorization.split(' ')[1];
+  }
+
+  if (!token) {
+    return res.status(401).json({ 
+      success: false, 
+      message: 'Not authorized to access this route' 
+    });
+  }
+
   try {
-    // Get token from header
-    const token = req.header('Authorization')?.replace('Bearer ', '');
-    
-    if (!token) {
-      return res.status(401).json({ error: 'No authentication token, access denied' });
-    }
-
     // Verify token
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     
-    // Add user ID to request
-    req.userId = decoded.userId;
-    req.userRole = decoded.role;
+    // Add user id to request
+    req.user = decoded.user;
     
     next();
-  } catch (error) {
-    res.status(401).json({ error: 'Token is not valid' });
+  } catch (err) {
+    return res.status(401).json({ 
+      success: false, 
+      message: 'Not authorized to access this route' 
+    });
   }
 };
 
-const adminAuth = async (req, res, next) => {
+// Admin only middleware
+exports.admin = async (req, res, next) => {
   try {
-    // Get token from header
-    const token = req.header('Authorization')?.replace('Bearer ', '');
+    // Get user from database using ID from token
+    const user = await User.findById(req.user.id);
     
-    if (!token) {
-      return res.status(401).json({ error: 'No authentication token, access denied' });
+    if (!user) {
+      return res.status(404).json({ 
+        success: false, 
+        message: 'User not found' 
+      });
     }
-
-    // Verify token
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
     
     // Check if user is admin
-    if (decoded.role !== 'admin') {
-      return res.status(403).json({ error: 'Access denied. Admin only.' });
+    if (!user.isAdmin) {
+      return res.status(403).json({ 
+        success: false, 
+        message: 'Not authorized as admin' 
+      });
     }
     
-    // Add user ID to request
-    req.userId = decoded.userId;
-    req.userRole = decoded.role;
-    
     next();
-  } catch (error) {
-    res.status(401).json({ error: 'Token is not valid' });
+  } catch (err) {
+    console.error(err.message);
+    return res.status(500).json({ 
+      success: false, 
+      message: 'Server error' 
+    });
   }
 };
-
-module.exports = { auth, adminAuth };
